@@ -41,9 +41,7 @@ function evaluate(original,c,mode,config={},override=null,today=new Date()){
  bound(area,c.minArea,c.maxArea,'surface inconnue','surface hors critère','surface hors critère');
  const wantedBeds=number(String(c.bedrooms??'').replace('+',''));
  if(wantedBeds!==null){if(beds===null)unknown.push('nombre de chambres inconnu');else if(wantedBeds===0?beds!==0:beds<wantedBeds)reasons.push('nombre de chambres incompatible')}
- const house=/(maison|house|woning|villa)/.test(norm([row.propertyType,row.title,row.url].join(' ')));
- if(c.property==='House'&&!house)reasons.push('type maison incompatible');
- if(c.property==='Apartment'&&house)reasons.push('type appartement incompatible');
+ if(['House','Apartment'].includes(c.property)&&row.propertyType&&row.propertyType!==c.property)reasons.push('type de bien incompatible');
  if((c.subtypes||[]).length){
   const subtype=norm(row.subtype)+' '+text,aliases={Studio:['studio','studette'],Duplex:['duplex'],Penthouse:['penthouse','attique'],Loft:['loft']};
   if(!c.subtypes.some(t=>(aliases[t]||[norm(t)]).some(a=>subtype.includes(a))))(row.subtype||Object.values(aliases).flat().some(a=>subtype.includes(a))?reasons:unknown).push('sous-type non précisé ou incompatible');
@@ -61,7 +59,7 @@ function evaluate(original,c,mode,config={},override=null,today=new Date()){
  bound(number(row.floor),c.floorMin,c.floorMax,'étage non précisé','étage inférieur au minimum','étage supérieur au maximum');
  const recency=number(c.publicationDays);
  if(recency!==null){
-  const publication=row.publicationDate||row.firstDiscovered,ts=publication?Date.parse(publication+'T00:00:00Z'):NaN;
+  const publication=row.publicationDate,ts=publication?Date.parse(publication+'T00:00:00Z'):NaN;
   if(!Number.isFinite(ts))unknown.push('date de publication inconnue');else{
    const day=Date.UTC(today.getFullYear(),today.getMonth(),today.getDate());if((day-ts)/86400000>recency)reasons.push('annonce plus ancienne que la période choisie');
    if(row.publicationDateUncertain)unknown.push('date de publication approximative');
@@ -86,14 +84,16 @@ function evaluate(original,c,mode,config={},override=null,today=new Date()){
  return row;
 }
 function sort(rows,order='relevance'){
+ if(order==='relevance'){
+  const buckets=new Map();for(const r of rows){const source=r.source||'Autre source';if(!buckets.has(source))buckets.set(source,[]);buckets.get(source).push(r)}
+  const result=[];while(buckets.size)for(const [key,bucket] of buckets){result.push(bucket.shift());if(!bucket.length)buckets.delete(key)}return result;
+ }
  const fields={price:'price',area:'area',bedrooms:'bedrooms',published:'publicationDate',discovered:'firstDiscovered'};
  let [base,direction]=order.split('_');if(order==='relevance'){base='price';direction='asc'}
  const field=fields[base]||'price';
  const values=r=>['published','discovered'].includes(base)?(r[field]?Date.parse(r[field]):null):number(r[field]);
  const sorted=[...rows].sort((a,b)=>{const av=values(a),bv=values(b);if(av===null||!Number.isFinite(av))return bv===null||!Number.isFinite(bv)?0:1;if(bv===null||!Number.isFinite(bv))return -1;return (av-bv)*(direction==='desc'?-1:1)});
- if(order!=='relevance')return sorted;
- const buckets=new Map();for(const r of sorted){const source=r.source||'Autre';if(!buckets.has(source))buckets.set(source,[]);buckets.get(source).push(r)}
- const result=[];while(buckets.size)for(const [key,bucket] of buckets){result.push(bucket.shift());if(!bucket.length)buckets.delete(key)}return result;
+ return sorted;
 }
 function selectGems(rows){return rows.filter(r=>r.gem&&r.matchState!=='failed'&&r.unknownReasons.length<=1).map(r=>({...r,gem:{...r.gem,needsReview:r.matchState==='unknown',label:r.matchState==='unknown'?'À regarder de près':'À visiter en priorité',cautions:[...r.unknownReasons,...r.gem.cautions].slice(0,2)}})).sort((a,b)=>Number(a.gem.needsReview)-Number(b.gem.needsReview)||b.gem.score-a.gem.score||a.price-b.price).slice(0,5)}
 root.NinouSearch={norm,number,areaMatches,evaluate,sort,selectGems};
