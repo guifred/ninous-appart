@@ -239,7 +239,9 @@ class PublicExportTests(unittest.TestCase):
                 self.assertEqual(rows[0]['firstDiscovered'],'2026-10-01')
                 self.assertEqual(len(json.loads((state/(m+'.json')).read_text())['items']),2)
             html=(site/'index.html').read_text()
-            self.assertNotIn('src="/app.js"',html);self.assertIn('src="api.js"',html)
+            self.assertNotIn('src="/app.js"',html);self.assertRegex(html,r'src="api\.js\?v=[a-f0-9]{12}"')
+            self.assertRegex(html,r'src="app\.js\?v=[a-f0-9]{12}"')
+            self.assertRegex(html,r'href="app\.css\?v=[a-f0-9]{12}"')
             self.assertFalse((site/'data/rent/criteria.json').exists())
             self.assertIn('De Panne',manifest['config']['defaults']['coast']['areas'])
 

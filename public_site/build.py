@@ -86,15 +86,18 @@ def build(output, data_dir=None, state_output=None):
     revision=hashlib.sha256(json.dumps(files,sort_keys=True).encode()).hexdigest()[:16]
     write(output/'data/manifest.json',{'revision':revision,'files':files,'config':config})
     # Public-only HTML remains a sibling variant of the local app.
-    html=(ROOT/'index.html').read_text().replace('href="/app.css"','href="app.css"')
-    html=html.replace('<script src="/app.js" defer></script>', '<script src="search.js" defer></script><script src="api.js" defer></script><script src="app.js" defer></script><script src="boot.js" defer></script>')
+    assets={'app.css':ROOT/'app.css','app.js':ROOT/'app.js',
+            **{name:ROOT/'public_site'/name for name in ('search.js','api.js','boot.js')}}
+    versions={name:hashlib.sha256(path.read_bytes()).hexdigest()[:12] for name,path in assets.items()}
+    html=(ROOT/'index.html').read_text().replace('href="/app.css"',f'href="app.css?v={versions["app.css"]}"')
+    scripts=''.join(f'<script src="{name}?v={versions[name]}" defer></script>' for name in ('search.js','api.js','app.js','boot.js'))
+    html=html.replace('<script src="/app.js" defer></script>', scripts)
     html=html.replace('Collectes · 10 h et 17 h','Collectes · vers 10 h et 17 h')
     html=html.replace('⌕ Rechercher ici','Appliquer les filtres')
     html=html.replace('<p class="immoweb-note">','<p class="immoweb-note">Tes critères et favoris sont conservés uniquement dans ce navigateur. ')
     (output/'index.html').write_text(html)
     (output/'.nojekyll').touch()
-    for file in ('app.css','app.js'):shutil.copy2(ROOT/file,output/file)
-    for file in ('search.js','api.js','boot.js'):shutil.copy2(ROOT/'public_site'/file,output/file)
+    for name,path in assets.items():shutil.copy2(path,output/name)
     return files
 
 
