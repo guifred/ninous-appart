@@ -6,6 +6,7 @@ from pathlib import Path
 import json
 import time
 import fcntl
+import os
 from scraper import collect_all
 from agency_discovery import verify_sites
 from gallery_enrichment import enrich_galleries
@@ -44,6 +45,13 @@ def daily_run():
     return outcomes
 
 
+def publish_after_collection():
+    if os.environ.get('GITHUB_ACTIONS')=='true':
+        return None  # The workflow publishes its own collected snapshot.
+    from scripts.sync_public_github import sync
+    return sync()
+
+
 def main():
     # macOS launchd invokes this at 10:00 and 17:00 Europe/Brussels.
     lock_path=DATA/'scheduler.lock'
@@ -52,6 +60,11 @@ def main():
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise SystemExit(75)
         outcomes = daily_run()
+    try:
+        publish_after_collection()
+    except Exception as error:
+        print('Publication GitHub reportée :',str(error),flush=True)
+        raise SystemExit(1) from error
     if any(not outcome.get('ok') for outcome in outcomes.values()):
         raise SystemExit(1)
 
