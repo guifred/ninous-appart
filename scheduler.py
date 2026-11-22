@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from pathlib import Path
 import json
 import time
+import fcntl
 from scraper import collect_all
 from agency_discovery import verify_sites
 from gallery_enrichment import enrich_galleries
@@ -27,7 +28,7 @@ def daily_run():
     print('Starting scheduled collection at', datetime.now(TZ).isoformat(timespec='seconds'))
     # Prioritize coastal catalogues so their daily refresh completes even if
     # broader Brussels collection or agency discovery takes longer.
-    outcomes=collect_all(order=('coast','rent','sale'))
+    outcomes=collect_all(order=('coast','rent','sale'),workers=3)
     print('Collection outcomes:',json.dumps(outcomes,ensure_ascii=False),flush=True)
     try:
         galleries=enrich_galleries(limit=80)
@@ -45,7 +46,12 @@ def daily_run():
 
 def main():
     # macOS launchd invokes this at 10:00 and 17:00 Europe/Brussels.
-    outcomes = daily_run()
+    lock_path=DATA/'scheduler.lock'
+    lock_path.parent.mkdir(exist_ok=True)
+    with lock_path.open('a+') as lock:
+        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise SystemExit(75)
+        outcomes = daily_run()
     if any(not outcome.get('ok') for outcome in outcomes.values()):
         raise SystemExit(1)
 

@@ -837,7 +837,7 @@ def _collect_unlocked(mode='rent'):
     # Keep every result; UI separates exacts, up to two suggestions, and allows more results.
     final=confirmed+unknown+failed_rows
     success=any(x.get('ok') for x in source_results);partial=any(not x.get('ok') or x.get('partial') for x in source_results)
-    status={'state':'partial' if partial and success else 'complete' if success else 'source-error','transaction':mode,'lastRun':stamp,'nextRun':'10:00 et 17:00 Europe/Brussels','activeSources':active,'sources':source_results,'agencyCoverage':read_agency_json(MONITOR_FILE,{}),'note':'Une valeur inconnue n’est pas considérée comme une correspondance confirmée. Vérifiez les détails et la disponibilité sur l’annonce originale.','matchingCount':len(confirmed),'unknownCount':len(unknown),'nearMissCount':min(2,len(unknown)),'totalCollected':len(final),'displayedCount':len(final),'partial':partial}
+    status={'state':'partial' if partial and success else 'complete' if success else 'source-error','transaction':mode,'startedAt':stamp,'lastRun':datetime.now(TZ).isoformat(timespec='seconds'),'nextRun':'10:00 et 17:00 Europe/Brussels','activeSources':active,'sources':source_results,'agencyCoverage':read_agency_json(MONITOR_FILE,{}),'note':'Une valeur inconnue n’est pas considérée comme une correspondance confirmée. Vérifiez les détails et la disponibilité sur l’annonce originale.','matchingCount':len(confirmed),'unknownCount':len(unknown),'nearMissCount':min(2,len(unknown)),'totalCollected':len(final),'displayedCount':len(final),'partial':partial}
     atomic_json(mode_file(mode,'listings.json'),final);atomic_json(mode_file(mode,'status.json'),status)
     print(json.dumps({'status':status,'results':len(final),'matches':len(confirmed),'unknown':len(unknown)},ensure_ascii=False,indent=2));return final
 
@@ -853,14 +853,32 @@ def collect(mode='rent'):
         finally:fcntl.flock(lock.fileno(),fcntl.LOCK_UN)
 
 
-def collect_all(order=MODES):
+def _collect_one(mode):
+    count=len(collect(mode))
+    status=json.loads(mode_file(mode,'status.json').read_text())
+    return {'ok':status.get('state')!='source-error','count':count,
+            **({'error':'Aucune source n’a répondu; les annonces précédentes sont conservées.'}
+               if status.get('state')=='source-error' else {})}
+
+
+def collect_all(order=MODES,workers=1):
     outcomes={}
+    if workers>1:
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(max_workers=min(workers,len(order))) as pool:
+            futures={mode:pool.submit(_collect_one,mode) for mode in order}
+            for mode,future in futures.items():
+                try:outcomes[mode]=future.result()
+                except CollectionBusyError as e:outcomes[mode]={'ok':False,'busy':True,'error':str(e)}
+                except Exception as e:
+                    outcomes[mode]={'ok':False,'error':str(e)[:400]}
+                    try:
+                        prior=json.loads(mode_file(mode,'status.json').read_text());prior.update({'state':'source-error','error':str(e)[:400],'lastAttempt':datetime.now(TZ).isoformat(timespec='seconds')});atomic_json(mode_file(mode,'status.json'),prior)
+                    except Exception:pass
+        return outcomes
     for mode in order:
         try:
-            count=len(collect(mode))
-            status=json.loads(mode_file(mode,'status.json').read_text())
-            outcomes[mode]={'ok':status.get('state')!='source-error','count':count}
-            if status.get('state')=='source-error':outcomes[mode]['error']='Aucune source n’a répondu; les annonces précédentes sont conservées.'
+            outcomes[mode]=_collect_one(mode)
         except CollectionBusyError as e:
             outcomes[mode]={'ok':False,'busy':True,'error':str(e)}
         except Exception as e:
